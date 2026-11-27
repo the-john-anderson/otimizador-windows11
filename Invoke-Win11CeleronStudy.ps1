@@ -416,7 +416,6 @@ if ($Config.RemoveBloatwareApps) {
         }
     }
     $removedApps = [System.Collections.Generic.List[string]]::new()
-    $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)
     foreach ($pattern in $AppPatterns) {
         foreach ($pkg in @(Get-AppxPackage -AllUsers -Name $pattern -ErrorAction SilentlyContinue)) {
             try {
@@ -427,7 +426,11 @@ if ($Config.RemoveBloatwareApps) {
                 catch { Write-Warn "App $($pkg.Name): $($_.Exception.Message)" }
             }
         }
-        # Remove também o pacote provisionado, para o app não voltar em perfis novos
+    }
+    # Consulta pacotes provisionados APÓS Remove-AppxPackage -AllUsers (no Win11 24H2+ o comando acima
+    # já costuma desprovisionar o pacote; consultar antes gerava falsos avisos de caminho não encontrado).
+    $provisioned = @(Get-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue)
+    foreach ($pattern in $AppPatterns) {
         foreach ($prov in @($provisioned | Where-Object { $_.DisplayName -like $pattern })) {
             try {
                 Remove-AppxProvisionedPackage -Online -PackageName $prov.PackageName -ErrorAction Stop | Out-Null
@@ -600,13 +603,18 @@ foreach ($sender in 'Windows.ActionCenter.SmartOptOut', 'Windows.SystemToast.Bac
     Set-RegValue "$CV\Notifications\Settings\$sender" 'Enabled' 0
 }
 
-# Busca local sem Bing/web/Cortana; Copilot, Recall e IA do Bloco de Notas desligados
+# Busca local sem Bing/web/Cortana/Destaques; Copilot, Recall e IA do Bloco de Notas desligados
 Set-RegValue "$P\Windows\Windows Search" 'AllowCortana' 0
 Set-RegValue "$P\Windows\Windows Search" 'CortanaConsent' 0
 Set-RegValue "$P\Windows\Windows Search" 'DisableWebSearch' 1
 Set-RegValue "$P\Windows\Windows Search" 'ConnectedSearchUseWeb' 0
+Set-RegValue "$P\Windows\Windows Search" 'EnableDynamicContentInWSB' 0
 Set-RegValue "$UP\Windows\Explorer" 'DisableSearchBoxSuggestions' 1
 Set-RegValue "$CV\Search" 'BingSearchEnabled' 0
+Set-RegValue "$CV\SearchSettings" 'IsDynamicSearchBoxEnabled' 0
+Set-RegValue "$CV\SearchSettings" 'IsMSACloudSearchEnabled' 0
+Set-RegValue "$CV\SearchSettings" 'IsAADCloudSearchEnabled' 0
+Set-RegValue "$CV\SearchSettings" 'IsDeviceSearchHistoryEnabled' 0
 Set-RegValue "$P\Windows\WindowsCopilot" 'TurnOffWindowsCopilot' 1
 Set-RegValue "$UP\Windows\WindowsCopilot" 'TurnOffWindowsCopilot' 1
 Set-RegValue "$P\Windows\WindowsAI" 'DisableAIDataAnalysis' 1
@@ -811,20 +819,43 @@ Save-Backup
 # ==============================================================================
 Write-Step '6/8 - Desempenho para 4 GB de RAM + Intel Celeron'
 $GuidRx     = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
-$HighPerf   = '8c5e7fda-e8bf-4a96-9a85-cf67e1fbf0fc'
+$HighPerf   = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
 $BestPerfOv = 'ded574b5-45a0-4f42-8737-46345c09c238'
-$HasBattery = [bool](Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+$Batteries  = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+$HasBattery = $Batteries.Count -gt 0
+$OnAcPower  = (-not $HasBattery) -or ($Batteries[0].BatteryStatus -ne 1)
 
 if (((powercfg.exe /getactivescheme) -join ' ') -match $GuidRx) { $script:State.ActiveScheme = $Matches[0] }
 $pwrReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Power' -ErrorAction SilentlyContinue
 $script:State.HibernateEnabled = [bool]$pwrReg.HibernateEnabled
 $script:State.HiberFileType    = $pwrReg.HiberFileType
 
-# Energia: "Melhor desempenho" na tomada. Na bateria fica o padrão do Windows, porque Celeron
-# sem ventoinha esquenta, perde o turbo e drena a bateria com desempenho máximo o tempo todo.
-Set-RegValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes' 'ActiveOverlayAcPowerScheme' $BestPerfOv -Type String
+# Energia: "Melhor desempenho" na tomada via API oficial powrprof.dll (no Win11 a chave PowerSchemes no
+# registro é protegida para SYSTEM, então gravar direto no registro falha com Acesso Negado). Na bateria
+# fica o padrão do Windows para evitar superaquecimento e drenagem rápida em Celeron.
 if ($HasBattery) {
     powercfg.exe /setactive SCHEME_BALANCED | Out-Null     # o controle "Modo de energia" só vale no Equilibrado
+}
+try {
+    Add-Type -Namespace W11Study -Name PowerApi -ErrorAction Stop -MemberDefinition @'
+[DllImport("powrprof.dll", EntryPoint="PowerSetActiveOverlayScheme")]
+public static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);
+[DllImport("powrprof.dll", EntryPoint="PowerGetActualOverlayScheme")]
+public static extern uint PowerGetActualOverlayScheme(out Guid ActualOverlayGuid);
+'@
+    $curOv = [Guid]::Empty
+    if ([W11Study.PowerApi]::PowerGetActualOverlayScheme([ref]$curOv) -eq 0) {
+        $script:State.OverlayScheme = $curOv.ToString()
+    }
+    if ($OnAcPower) {
+        $bestGuid = [Guid]$BestPerfOv
+        $ovRc = [W11Study.PowerApi]::PowerSetActiveOverlayScheme([ref]$bestGuid)
+        if ($ovRc -ne 0) { Write-Warn "Modo de energia (Melhor desempenho): código $ovRc" }
+    }
+} catch {
+    Write-Warn "Modo de energia (API powrprof): $($_.Exception.Message)"
+}
+if ($HasBattery) {
     # Guarda a ação de bateria crítica atual para o Desfazer (o último valor hexadecimal é o da bateria)
     $batQuery = (powercfg.exe /query SCHEME_CURRENT SUB_BATTERY BATACTIONCRIT) -join ' '
     $script:State.BatActionCritDC = ([regex]::Matches($batQuery, '0x[0-9a-fA-F]{8}') | Select-Object -Last 1).Value
@@ -848,7 +879,7 @@ if ($HasBattery) {
         }
     }
 } else {
-    # Desktop/mini PC: Alto Desempenho (recriado com o GUID padrão se o fabricante o removeu)
+    # Desktop/mini PC: Alto Desempenho (GUID oficial SCHEME_MIN; recriado se o fabricante o removeu)
     if (((powercfg.exe /list) -join ' ') -notmatch $HighPerf) { powercfg.exe /duplicatescheme $HighPerf $HighPerf | Out-Null }
     powercfg.exe /setactive $HighPerf | Out-Null
     if (((powercfg.exe /getactivescheme) -join ' ') -notmatch $HighPerf) { powercfg.exe /setactive SCHEME_BALANCED | Out-Null }
@@ -1143,6 +1174,13 @@ Write-Host 'Restaurando energia, memória e Defender...' -ForegroundColor Cyan
 $st = Get-Content -LiteralPath (Join-Path $dir 'estado.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($st.BatActionCritDC)  { powercfg.exe /setdcvalueindex SCHEME_BALANCED SUB_BATTERY BATACTIONCRIT ([Convert]::ToInt32($st.BatActionCritDC, 16)) | Out-Null }
 if ($st.ActiveScheme)     { powercfg.exe /setactive $st.ActiveScheme | Out-Null }
+if ($st.OverlayScheme) {
+    try {
+        Add-Type -Namespace W11StudyUndo -Name PowerApi -MemberDefinition '[DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);'
+        $ovGuid = [Guid]$st.OverlayScheme
+        [void][W11StudyUndo.PowerApi]::PowerSetActiveOverlayScheme([ref]$ovGuid)
+    } catch { }
+}
 powercfg.exe /hibernate $(if ($st.HibernateEnabled) { 'on' } else { 'off' }) | Out-Null
 if ($st.HibernateEnabled -and $st.HiberFileType) {
     $hType = if ([int]$st.HiberFileType -eq 1) { 'reduced' } else { 'full' }

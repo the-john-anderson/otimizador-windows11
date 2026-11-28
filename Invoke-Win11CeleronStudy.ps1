@@ -599,8 +599,15 @@ Set-RegValue "$P\Windows\CloudContent" 'DisableConsumerAccountStateContent' 1
 # Políticas de USUÁRIO
 Set-RegValue "$UP\Windows\CloudContent" 'DisableTailoredExperiencesWithDiagnosticData' 1
 Set-RegValue "$UP\Windows\CloudContent" 'DisableWindowsSpotlightFeatures' 1
+Set-RegValue "$UP\Windows\CloudContent" 'DisableWindowsSpotlightOnActionCenter' 1
+Set-RegValue "$UP\Windows\CloudContent" 'DisableWindowsSpotlightOnSettings' 1
+Set-RegValue "$UP\Windows\CloudContent" 'DisableWindowsSpotlightWindowsWelcomeExperience' 1
+Set-RegValue "$UP\Windows\CloudContent" 'DisableSpotlightCollectionOnDesktop' 1
 Set-RegValue "$UP\Windows\CloudContent" 'DisableThirdPartySuggestions' 1
 Set-RegValue "$P\Dsh" 'AllowNewsAndInterests' 0
+# Atenção: no NewsAndInterests.admx oficial do Win11, DisableWidgetsOnLockScreen = 0 HABILITA a política
+# "Desabilitar Widgets na Tela de Bloqueio" (1 = permite widgets na tela de bloqueio).
+Set-RegValue "$P\Dsh" 'DisableWidgetsOnLockScreen' 0
 Set-RegValue "$P\Windows\GameDVR" 'AllowGameDVR' 0
 Set-RegValue "$U\System\GameConfigStore" 'GameDVR_Enabled' 0
 Set-RegValue "$CV\GameDVR" 'AppCaptureEnabled' 0
@@ -611,10 +618,22 @@ Set-RegValue $Adv 'Start_IrisRecommendations' 0
 Set-RegValue $Adv 'Start_AccountNotifications' 0
 Set-RegValue $Adv 'Start_TrackProgs' 0
 Set-RegValue $Adv 'ShowCopilotButton' 0
+Set-RegValue $Adv 'ShowTaskViewButton' 0     # Remove o ícone de Multitarefa (Visão de Tarefas) da barra
 Set-RegValue $Adv 'HideFileExt' 0            # Mostra extensões: denuncia golpes como "trabalho.pdf.exe"
 Set-RegValue $Adv 'LaunchTo' 1               # Explorador abre em "Este Computador" (mais rápido que "Início")
 # Oculta "Galeria" do painel lateral do Explorador (evita varredura de imagens em PC lento)
 Set-RegValue "$UC\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}" 'System.IsPinnedToNameSpaceTree' 0
+
+# Tela de bloqueio minimalista: sem transição de fotos (Spotlight/slideshow), sem movimento de fundo,
+# sem cartões de clima/widgets e sem notificações de apps (políticas oficiais + equivalentes de usuário p/ Home)
+Set-RegValue "$P\Windows\Personalization" 'NoLockScreenSlideshow' 1
+Set-RegValue "$P\Windows\Personalization" 'AnimateLockScreenBackground' 1
+Set-RegValue "$P\Windows\System" 'DisableLockScreenAppNotifications' 1
+Set-RegValue "$UP\Windows\CurrentVersion\PushNotifications" 'NoToastApplicationNotificationOnLockScreen' 1
+Set-RegValue "$CV\Lock Screen" 'LockScreenWidgetsEnabled' 0
+Set-RegValue "$CV\Lock Screen" 'SlideshowEnabled' 0
+Set-RegValue "$CV\Feeds" 'LSWE' 0
+Set-RegValue "$CV\PushNotifications" 'LockScreenToastEnabled' 0
 
 'ContentDeliveryAllowed', 'OemPreInstalledAppsEnabled', 'PreInstalledAppsEnabled', 'PreInstalledAppsEverEnabled',
 'SilentInstalledAppsEnabled', 'SoftLandingEnabled', 'SystemPaneSuggestionsEnabled', 'RotatingLockScreenEnabled',
@@ -742,14 +761,27 @@ Set-RegValue $Edge 'SleepingTabsEnabled'   1
 Set-RegValue $Edge 'SleepingTabsTimeout'   180
 Set-RegValue $Edge 'EfficiencyMode'        2       # 2 = sempre ativo (economiza RAM e CPU em Celeron)
 Set-RegValue $Edge 'EfficiencyModeOnPower' 1
-# Sem barra lateral/Copilot/IA, compras, recomendações, feed MSN, Rewards, Coleções, carteira e boas-vindas
+# Minimalismo e foco: Nova Guia limpa (sem foto rotativa do dia, sem ícones/atalhos, sem feed MSN, sem
+# "Pesquisas populares" na barra de endereços, sem mini-menu ao selecionar texto, sem barra lateral/Copilot/IA,
+# compras, recomendações, Rewards, Coleções, Espaços de Trabalho, carteira e boas-vindas)
 Set-RegValue $Edge 'HubsSidebarEnabled'              0
 Set-RegValue $Edge 'StandaloneHubsSidebarEnabled'    0
+Set-RegValue $Edge 'EdgeSidebarCustomizeEnabled'     0
 Set-RegValue $Edge 'EdgeShoppingAssistantEnabled'    0
 Set-RegValue $Edge 'ShowRecommendationsEnabled'      0
 Set-RegValue $Edge 'NewTabPageContentEnabled'        0
+Set-RegValue $Edge 'NewTabPageAllowedBackgroundTypes' 3      # 3 = desativa todas as fotos de fundo (Imagem do Dia e custom)
+Set-RegValue $Edge 'NewTabPageQuickLinksEnabled'     0       # Remove todos os ícones/atalhos rápidos da Nova Guia
 Set-RegValue $Edge 'NewTabPageHideDefaultTopSites'   1
+Set-RegValue $Edge 'NewTabPageAppLauncherEnabled'    0
 Set-RegValue $Edge 'NewTabPageBingChatEnabled'       0
+Set-RegValue $Edge 'NewTabPagePrerenderEnabled'      0
+Set-RegValue $Edge 'NewTabPageSearchBox'             'redirect' -Type String
+Set-RegValue $Edge 'AddressBarTrendingSuggestEnabled' 0      # Remove "Pesquisas populares" ao clicar na barra de endereços
+Set-RegValue $Edge 'EdgeWorkspacesEnabled'           0
+Set-RegValue $Edge 'QuickSearchShowMiniMenu'         0       # Remove mini-menu flutuante ao selecionar texto em páginas/PDF
+Set-RegValue $Edge 'ShowHomeButton'                  0
+Set-RegValue $Edge 'ShowPDFDefaultRecommendationsEnabled' 0
 Set-RegValue $Edge 'ShowMicrosoftRewards'            0
 Set-RegValue $Edge 'EdgeCollectionsEnabled'          0
 Set-RegValue $Edge 'WebWidgetAllowed'                0
@@ -1233,10 +1265,14 @@ if ($Config.UpdateAppsWithWinget) {
     function Find-WingetExe {
         $cmd = Get-Command winget.exe -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
-        return (@(
-            (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe')
-            $(if ($UserProfileDir) { Join-Path $UserProfileDir 'AppData\Local\Microsoft\WindowsApps\winget.exe' })
-        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1)
+        $ownAlias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe'
+        if (Test-Path -LiteralPath $ownAlias) { return $ownAlias }
+        # Fallback para o binário real em ProgramFiles\WindowsApps (funciona mesmo ao elevar com outra conta admin/SYSTEM;
+        # o alias WindowsApps de outro perfil retorna "Não é possível o acesso ao arquivo pelo sistema").
+        $pkgBin = Resolve-Path "$env:ProgramFiles\WindowsApps\Microsoft.DesktopAppInstaller_*_8wekyb3d8bbwe\winget.exe" -ErrorAction SilentlyContinue |
+            Sort-Object Path -Descending | Select-Object -First 1
+        if ($pkgBin) { return $pkgBin.Path }
+        return $null
     }
     $wingetExe = Find-WingetExe
     if (-not $wingetExe) {

@@ -37,6 +37,7 @@ $Config = [ordered]@{
     RemoveBloatwareApps        = $true        # Remove apps pré-instalados (etapas 2 e 7; $false mantém todos)
     OneDriveMode               = 'Uninstall'  # 'Uninstall' (só se for seguro) | 'DisableAutostart' | 'Keep'
     DisableWindowsSearch       = $true        # Para a indexação (WSearch)
+    DisableSearchHost          = $true        # Desativa SearchHost.exe (~380 MB com WebView2) e oculta a barra de pesquisa (reversível)
     DisableCrossDevice         = $true        # Desativa Continuidade/Vincular ao Celular (políticas + serviço CDPSvc)
     VbsMode                    = 'Auto'       # 'Auto' = desliga VBS/HVCI se RAM <= 6 GB ou CPU sem MBEC | 'Disable' | 'Keep'
     GroupSvchost               = $true        # Agrupa serviços em menos processos svchost (só com <= 6 GB de RAM)
@@ -45,15 +46,10 @@ $Config = [ordered]@{
     CleanStartupApps           = $true        # Desativa apps de inicialização não essenciais (reversível)
     DisableReservedStorage     = $true        # Libera até ~7 GB de armazenamento reservado em discos <= 128 GB (sem CompactOS)
     EnableStorageSense         = $true        # Limpa temporários e Lixeira a cada 30 dias (nunca apaga Downloads)
+    UpdateAppsWithWinget       = $true        # Atualiza os aplicativos restantes via winget upgrade --all
+    WingetTimeoutMinutes       = 20           # Tempo-limite para o winget upgrade
+    InstallWindowsUpdates      = $true        # Busca, baixa e instala atualizações do Windows via Windows Update nativo
     CleanWinSxS                = $true        # DISM StartComponentCleanup (sem /ResetBase)
-    # Substitui o SearchHost.exe (~380 MB com WebView2) pelo Everything (~5-15 MB, busca instantânea NTFS).
-    # O SearchHost.exe só é desativado depois que o Everything é baixado, conferido por SHA-256 e instalado.
-    Everything                 = [ordered]@{
-        Enabled           = $true
-        Version           = '1.4.1.1032'
-        Sha256            = 'c42efad041d4c0bb4d4ac97ae7cbe89f153ec1fe078772392e749c7f5d5282d3'
-        DisableSearchHost = $true
-    }
     # Win11Debloat (Raphire, licença MIT) como etapa complementar opcional, com versão e hash fixos.
     # Roda após as etapas nativas para não contaminar o backup original (registro.json) e para que o
     # script continue 100% funcional mesmo sem internet. Para não usar: Enabled = $false.
@@ -315,6 +311,7 @@ function Disable-SystemAppExecutable ([string]$PackagePrefix, [string]$ExeName) 
         icacls.exe "$full" /grant '*S-1-5-32-544:F' | Out-Null
         Get-Process -Name ($ExeName -replace '\.exe$', '') -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
+        if (Test-Path -LiteralPath $bak) { Remove-Item -LiteralPath $bak -Force -ErrorAction SilentlyContinue }
         Move-Item -LiteralPath $full -Destination $bak -Force -ErrorAction Stop
         if (-not $script:State.DisabledSystemApps) { $script:State.DisabledSystemApps = @() }
         if ($script:State.DisabledSystemApps -notcontains $full) {
@@ -351,10 +348,10 @@ Write-Host "Usuário alvo: $UserSid | Build: $build | Backup e log: $BackupDir" 
 if ($build -lt 22000) { Write-Warn 'Este script foi feito para Windows 11; em Windows 10 parte dos ajustes não terá efeito.' }
 
 # ==============================================================================
-# 1/8 PONTO DE RESTAURAÇÃO
+# 1/9 PONTO DE RESTAURAÇÃO
 # ==============================================================================
 if ($Config.CreateRestorePoint) {
-    Write-Step '1/8 - Criando ponto de restauração'
+    Write-Step '1/9 - Criando ponto de restauração'
     $srKey  = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
     $srName = 'SystemRestorePointCreationFrequency'
     $srOld  = (Get-ItemProperty -Path $srKey -Name $srName -ErrorAction SilentlyContinue).$srName
@@ -374,9 +371,9 @@ if ($Config.CreateRestorePoint) {
 }
 
 # ==============================================================================
-# 2/8 APPS PRÉ-INSTALADOS E ONEDRIVE (lista nativa, com cópia das notas antes de remover)
+# 2/9 APPS PRÉ-INSTALADOS E ONEDRIVE (lista nativa, com cópia das notas antes de remover)
 # ==============================================================================
-Write-Step '2/8 - Removendo apps pré-instalados desnecessários'
+Write-Step '2/9 - Removendo apps pré-instalados desnecessários'
 # Mantidos de propósito: Loja, Calculadora, Fotos, Bloco de Notas, Paint, Ferramenta de Captura,
 # Câmera, Gravador de Som, Media Player, WhatsApp e codecs. Teams, To Do, OneNote, Relógio e Sticky Notes também saem.
 $AppPatterns = @(
@@ -487,7 +484,7 @@ if ($Config.RemoveBloatwareApps) {
 # redirecionados para o OneDrive, desinstalar esconderia arquivos que estão só na nuvem.
 $script:State.OneDriveUninstalled = $false
 if ($Config.OneDriveMode -ne 'Keep') {
-    Write-Step '2/8 - OneDrive'
+    Write-Step '2/9 - OneDrive'
     # Sempre desativa a inicialização automática (inclusive OneDriveSetup pendente em Windows recém-instalado)
     Disable-RunEntriesMatching @('OneDrive')
 
@@ -544,10 +541,10 @@ if ($Config.OneDriveMode -ne 'Keep') {
 Save-Backup
 
 # ==============================================================================
-# 3/8 PRIVACIDADE: TELEMETRIA, ANÚNCIOS, IA, EXPLORADOR E LOCALIZAÇÃO
+# 3/9 PRIVACIDADE: TELEMETRIA, ANÚNCIOS, IA, EXPLORADOR E LOCALIZAÇÃO
 #     (substitui O&O ShutUp10++ e WinUtil; cobre também ajustes essenciais offline)
 # ==============================================================================
-Write-Step '3/8 - Privacidade, anúncios, IA, Explorador e localização'
+Write-Step '3/9 - Privacidade, anúncios, IA, Explorador e localização'
 $P   = 'HKLM:\SOFTWARE\Policies\Microsoft'
 $UP  = "$U\Software\Policies\Microsoft"
 $CV  = "$U\Software\Microsoft\Windows\CurrentVersion"
@@ -732,10 +729,10 @@ Set-RegValue 'HKLM:\SOFTWARE\Policies\Google\Chrome' 'BackgroundModeEnabled' 0
 Save-Backup
 
 # ==============================================================================
-# 4/8 MICROSOFT EDGE LEVE + BLOQUEIO DE ANÚNCIOS + uBLOCK ORIGIN LITE
+# 4/9 MICROSOFT EDGE LEVE + BLOQUEIO DE ANÚNCIOS + uBLOCK ORIGIN LITE
 #     (o Edge não é removido: o uBOL depende dele e o WebView2 do Office/Teams também)
 # ==============================================================================
-Write-Step '4/8 - Microsoft Edge leve para 4 GB + bloqueio de anúncios'
+Write-Step '4/9 - Microsoft Edge leve para 4 GB + bloqueio de anúncios'
 $Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
 # Leveza: sem Startup Boost/segundo plano, abas adormecem após 3 min e Modo de Eficiência sempre ativo
@@ -819,11 +816,11 @@ if ($Config.ConfigureEdgeAdBlocker) {
 Save-Backup
 
 # ==============================================================================
-# 5/8 SERVIÇOS, TAREFAS AGENDADAS E INICIALIZAÇÃO
+# 5/9 SERVIÇOS, TAREFAS AGENDADAS E INICIALIZAÇÃO
 #     Intocados: Defender, Windows Update (wuauserv, UsoSvc, BITS, DoSvc, WaaSMedicSvc), Loja,
 #     conta Microsoft, áudio, câmera (FrameServer), impressão (Spooler), Bluetooth e rede.
 # ==============================================================================
-Write-Step '5/8 - Serviços, tarefas agendadas e inicialização'
+Write-Step '5/9 - Serviços, tarefas agendadas e inicialização'
 $Services = @(
     'DiagTrack'                                  # Telemetria
     'dmwappushservice'                           # Roteamento de mensagens WAP (telemetria)
@@ -927,9 +924,9 @@ if ($Config.CleanStartupApps) {
 Save-Backup
 
 # ==============================================================================
-# 6/8 DESEMPENHO: ENERGIA, EFEITOS VISUAIS, MEMÓRIA, VBS, NTFS E DEFENDER
+# 6/9 DESEMPENHO: ENERGIA, EFEITOS VISUAIS, MEMÓRIA, VBS, NTFS E DEFENDER
 # ==============================================================================
-Write-Step '6/8 - Desempenho para 4 GB de RAM + Intel Celeron'
+Write-Step '6/9 - Desempenho para 4 GB de RAM + Intel Celeron'
 $GuidRx     = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 $HighPerf   = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
 $BestPerfOv = 'ded574b5-45a0-4f42-8737-46345c09c238'
@@ -1112,59 +1109,23 @@ if ($Config.DisableReservedStorage) {
     }
 }
 
-# Busca leve: instala o Everything (voidtools, ~5-15 MB RAM, busca instantânea NTFS) com hash SHA-256
-# conferido e, só depois de confirmar a instalação, desativa o SearchHost.exe (~380 MB RAM com WebView2).
-$EV = $Config.Everything
-$script:State.EverythingInstalled = $false
-if ($EV.Enabled) {
-    $evExe = Join-Path $env:ProgramFiles 'Everything\Everything.exe'
-    $evReady = Test-Path -LiteralPath $evExe
-    if (-not $evReady) {
-        $evDir   = Join-Path $BackupDir 'everything'
-        $evSetup = Join-Path $evDir "Everything-$($EV.Version).x64-Setup.exe"
-        try {
-            New-Item -Path $evDir -ItemType Directory -Force | Out-Null
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            $evUrl = "https://www.voidtools.com/Everything-$($EV.Version).x64-Setup.exe"
-            Write-Host "Baixando e instalando Everything $($EV.Version) (busca instantânea leve)..." -ForegroundColor Gray
-            Invoke-WebRequest -Uri $evUrl -OutFile $evSetup -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
-            if (-not (Test-Path -LiteralPath $evSetup)) { throw 'o instalador baixado sumiu (antivírus?).' }
-            $evHash = (Get-FileHash -LiteralPath $evSetup -Algorithm SHA256).Hash
-            if ($evHash -ne $EV.Sha256) { throw "SHA-256 diferente do esperado ($evHash); nada foi executado." }
-            $evArgs = '/S -install-options "-app-data -install-service -install-run-on-system-startup -install-start-menu-shortcuts -install-desktop-shortcut -install-folder-context-menu"'
-            $evProc = Start-Process -FilePath $evSetup -ArgumentList $evArgs -PassThru -ErrorAction Stop
-            $null = $evProc.Handle
-            if (-not $evProc.WaitForExit(120000)) { throw 'tempo limite excedido na instalação do Everything.' }
-            if ($evProc.ExitCode -ne 0) { throw "instalador terminou com código $($evProc.ExitCode)." }
-            $evReady = Test-Path -LiteralPath $evExe
-            if ($evReady) {
-                $script:State.EverythingInstalled = $true
-                Write-Host 'Everything instalado com sucesso (serviço NTFS + atalhos na Área de Trabalho e Menu Iniciar).' -ForegroundColor Green
-            }
-        } catch {
-            Write-Warn "Everything não instalado ($($_.Exception.Message)). O SearchHost foi mantido para você não ficar sem busca."
-        }
-    } else {
-        Write-Host 'Everything já estava instalado.' -ForegroundColor Gray
-    }
-
-    if ($evReady -and $EV.DisableSearchHost) {
-        # Oculta a barra de pesquisa da barra de tarefas e desativa SearchHost.exe (100% reversível no Desfazer)
-        Set-RegValue "$CV\Search" 'SearchboxTaskbarMode' 0
-        [void](Disable-SystemAppExecutable -PackagePrefix 'MicrosoftWindows.Client.CBS_' -ExeName 'SearchHost.exe')
-    }
+# Desativa o SearchHost.exe (~380 MB de RAM com WebView2) e oculta a barra de pesquisa na barra de tarefas.
+# O Menu Iniciar continua abrindo normalmente; 100% reversível pelo Desfazer-Otimizacao.ps1.
+if ($Config.DisableSearchHost) {
+    Set-RegValue "$CV\Search" 'SearchboxTaskbarMode' 0
+    [void](Disable-SystemAppExecutable -PackagePrefix 'MicrosoftWindows.Client.CBS_' -ExeName 'SearchHost.exe')
 }
 Save-Backup
 
 # ==============================================================================
-# 7/8 WIN11DEBLOAT (OPCIONAL): versão fixa, hash conferido, processo separado com tempo-limite
+# 7/9 WIN11DEBLOAT (OPCIONAL): versão fixa, hash conferido, processo separado com tempo-limite
 #     Roda após as etapas nativas para complementar remoção de apps OEM/terceiros e ajustes extras
 #     (como stubs ms-gamebar e opção "Show Gallery") sem contaminar o registro.json original.
 # ==============================================================================
 $WD = $Config.Win11Debloat
 $script:State.Win11Debloat = 'desligado'
 if ($WD.Enabled) {
-    Write-Step "7/8 - Win11Debloat $($WD.Version) (Raphire, licença MIT)"
+    Write-Step "7/9 - Win11Debloat $($WD.Version) (Raphire, licença MIT)"
     $wdDir = Join-Path $BackupDir 'win11debloat'      # pasta onde só administradores escrevem
     $wdZip = Join-Path $wdDir 'Win11Debloat.zip'
     $wdLog = Join-Path $BackupDir 'Win11Debloat.log'
@@ -1257,9 +1218,138 @@ if ($WD.Enabled) {
 }
 
 # ==============================================================================
-# 8/8 LIMPEZA, SCRIPT DE DESFAZER E REINICIALIZAÇÃO
+# 8/9 ATUALIZAÇÃO DE APLICATIVOS (WINGET) E DO WINDOWS (WINDOWS UPDATE NATIVO)
+#     Roda após a remoção de bloatware (para não atualizar apps removidos) e antes do DISM/reboot.
 # ==============================================================================
-Write-Step '8/8 - Limpeza e finalização'
+$script:State.WingetUpgrade  = 'desligado'
+$script:State.WindowsUpdate  = 'desligado'
+$wuRebootNeeded              = $false
+if ($Config.UpdateAppsWithWinget -or $Config.InstallWindowsUpdates) {
+    Write-Step '8/9 - Atualizando aplicativos (winget) e o Windows (Windows Update)'
+}
+
+if ($Config.UpdateAppsWithWinget) {
+    Write-Host 'Verificando atualizações de aplicativos via winget...' -ForegroundColor Gray
+    function Find-WingetExe {
+        $cmd = Get-Command winget.exe -ErrorAction SilentlyContinue
+        if ($cmd) { return $cmd.Source }
+        return (@(
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\winget.exe')
+            $(if ($UserProfileDir) { Join-Path $UserProfileDir 'AppData\Local\Microsoft\WindowsApps\winget.exe' })
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1)
+    }
+    $wingetExe = Find-WingetExe
+    if (-not $wingetExe) {
+        $script:State.WingetUpgrade = 'indisponível (winget.exe não encontrado)'
+        Write-Warn 'winget.exe não encontrado neste sistema. Atualização de aplicativos pulada.'
+    } else {
+        try {
+            $wgArgs      = 'upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
+            $wgTimeoutMs = [int]$Config.WingetTimeoutMinutes * 60000
+            $wgCode      = 0
+            # Até 2 tentativas: quando o próprio AppInstaller/winget se atualiza durante o upgrade,
+            # ele encerra com -2147467260 (0x80004004); a 2ª tentativa conclui os pacotes restantes.
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+                $wgProc = Start-Process -FilePath $wingetExe -ArgumentList $wgArgs -NoNewWindow -PassThru -ErrorAction Stop
+                $null = $wgProc.Handle
+                if (-not $wgProc.WaitForExit($wgTimeoutMs)) {
+                    taskkill.exe /PID $wgProc.Id /T /F | Out-Null
+                    throw "passou de $($Config.WingetTimeoutMinutes) minutos e foi encerrado."
+                }
+                $wgCode = $wgProc.ExitCode
+                if ($wgCode -eq -2147467260 -and $attempt -eq 1) {
+                    Write-Host 'winget atualizou a si mesmo (AppInstaller); retomando para concluir os demais aplicativos...' -ForegroundColor Gray
+                    Start-Sleep -Seconds 3
+                    $newWg = Find-WingetExe
+                    if ($newWg) { $wingetExe = $newWg }
+                    continue
+                }
+                break
+            }
+            # Códigos normais do winget quando não há atualizações pendentes ou pacote já está atualizado
+            $wgOkCodes = @(0, -1978335189, -1978335212, -1978335135, -1978335216)
+            if ($wgOkCodes -contains $wgCode) {
+                $script:State.WingetUpgrade = "concluído (código $wgCode)"
+                Write-Host "winget upgrade finalizado com sucesso (código $wgCode)." -ForegroundColor Green
+            } else {
+                $script:State.WingetUpgrade = "concluído com ressalvas (código $wgCode)"
+                Write-Warn "winget upgrade terminou com código $wgCode (algum app pode ter falhado ao atualizar)."
+            }
+        } catch {
+            $script:State.WingetUpgrade = "erro: $($_.Exception.Message)"
+            Write-Warn "winget upgrade: $($_.Exception.Message)"
+        }
+    }
+    Save-Backup
+}
+
+if ($Config.InstallWindowsUpdates) {
+    Write-Host 'Buscando e instalando atualizações do Windows (Windows Update nativo)...' -ForegroundColor Gray
+    try {
+        Start-Service -Name 'wuauserv' -ErrorAction SilentlyContinue
+        $wuSession  = New-Object -ComObject Microsoft.Update.Session
+        $wuSearcher = $wuSession.CreateUpdateSearcher()
+        $wuSearch   = $wuSearcher.Search('IsInstalled=0 and IsHidden=0')
+        $toInstall  = New-Object -ComObject Microsoft.Update.UpdateColl
+
+        foreach ($upd in $wuSearch.Updates) {
+            if ($upd.InstallationBehavior -and $upd.InstallationBehavior.CanRequestUserInput) {
+                Write-Host "  Pulando atualização interativa: $($upd.Title)" -ForegroundColor Gray
+                continue
+            }
+            if (-not $upd.EulaAccepted) { $upd.AcceptEula() }
+            [void]$toInstall.Add($upd)
+        }
+
+        if ($toInstall.Count -eq 0) {
+            $script:State.WindowsUpdate = 'sistema já atualizado (0 pendentes)'
+            Write-Host 'Windows já está atualizado (nenhuma atualização pendente).' -ForegroundColor Green
+        } else {
+            Write-Host "Atualizações encontradas: $($toInstall.Count)" -ForegroundColor Cyan
+            $idx = 0
+            $installedOk = 0
+            $failedCount = 0
+            foreach ($u in $toInstall) {
+                $idx++
+                Write-Host "  [$idx/$($toInstall.Count)] $($u.Title)" -ForegroundColor Gray
+                $single = New-Object -ComObject Microsoft.Update.UpdateColl
+                [void]$single.Add($u)
+                if (-not $u.IsDownloaded) {
+                    $dl = $wuSession.CreateUpdateDownloader()
+                    $dl.Updates = $single
+                    [void]$dl.Download()
+                }
+                if (-not $u.IsDownloaded) {
+                    $failedCount++
+                    Write-Warn "  Falha ao baixar: $($u.Title)"
+                    continue
+                }
+                $inst = $wuSession.CreateUpdateInstaller()
+                $inst.Updates = $single
+                $res = $inst.Install()
+                if ($res.RebootRequired) { $wuRebootNeeded = $true }
+                if ($res.ResultCode -in 2, 3) {
+                    $installedOk++
+                    Write-Host "    -> Instalada (reboot necessário: $($res.RebootRequired))" -ForegroundColor DarkGreen
+                } else {
+                    $failedCount++
+                    Write-Warn "  Falha ao instalar $($u.Title) (código $($res.ResultCode))."
+                }
+            }
+            $script:State.WindowsUpdate = "$installedOk/$($toInstall.Count) instalada(s) (falhas=$failedCount; reboot=$wuRebootNeeded)"
+            Write-Host "Windows Update concluído: $installedOk/$($toInstall.Count) instalada(s). Reinicialização necessária: $wuRebootNeeded." -ForegroundColor Green
+        }
+    } catch {
+        $script:State.WindowsUpdate = "erro: $($_.Exception.Message)"
+        Write-Warn "Windows Update: $($_.Exception.Message)"
+    }
+    Save-Backup
+}
+
+# ==============================================================================
+# 9/9 LIMPEZA, SCRIPT DE DESFAZER E REINICIALIZAÇÃO
+# ==============================================================================
+Write-Step '9/9 - Limpeza e finalização'
 # Temporários com mais de 1 dia (arquivos em uso são ignorados). O Prefetch NÃO é mais apagado:
 # apagá-lo deixa o boot e a abertura de programas mais lentos até o Windows recriá-lo.
 $tempDirs = @("$env:SystemRoot\Temp", $env:TEMP)
@@ -1272,7 +1362,54 @@ foreach ($dir in ($tempDirs | Select-Object -Unique)) {
         Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
-if ($Config.CleanWinSxS) {
+# Se o Windows Update instalou uma atualização cumulativa que exige reinicialização, o DISM não pode
+# rodar antes do reboot (erro 0x800f0806) e a atualização pode restaurar o SearchHost.exe durante o reboot.
+# Nesse caso agenda uma tarefa única como SYSTEM no próximo boot (que se auto-remove ao terminar).
+$cbsPending = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'
+if ($wuRebootNeeded -or $cbsPending) {
+    $postPath = Join-Path $BackupDir 'Pos-Update.ps1'
+    $postLog  = Join-Path $BackupDir 'pos-update.log'
+    $doSearch = if ($Config.DisableSearchHost) { '$true' } else { '$false' }
+    $doDism   = if ($Config.CleanWinSxS)       { '$true' } else { '$false' }
+    $postCode = @"
+Start-Transcript -Path '$postLog' -Force | Out-Null
+Start-Sleep -Seconds 15
+if ($doSearch) {
+    `$pkgDir = Get-ChildItem -LiteralPath "`$env:SystemRoot\SystemApps" -Directory -Filter 'MicrosoftWindows.Client.CBS_*' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (`$pkgDir) {
+        `$exe = Join-Path `$pkgDir.FullName 'SearchHost.exe'
+        `$bak = "`$exe.disabled"
+        if (Test-Path -LiteralPath `$exe) {
+            takeown.exe /f "`$exe" /a | Out-Null
+            icacls.exe "`$exe" /grant '*S-1-5-32-544:F' | Out-Null
+            Get-Process -Name SearchHost -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 400
+            if (Test-Path -LiteralPath `$bak) { Remove-Item -LiteralPath `$bak -Force -ErrorAction SilentlyContinue }
+            Move-Item -LiteralPath `$exe -Destination `$bak -Force -ErrorAction SilentlyContinue
+            Write-Host 'SearchHost.exe re-desativado após atualização cumulativa.'
+        }
+    }
+}
+if ($doDism) {
+    & "`$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /StartComponentCleanup /NoRestart
+    Write-Host "DISM pós-update finalizado (código `$LASTEXITCODE)."
+}
+Unregister-ScheduledTask -TaskName 'Win11CeleronStudy-PosUpdate' -Confirm:`$false -ErrorAction SilentlyContinue
+Stop-Transcript | Out-Null
+"@
+    [IO.File]::WriteAllText($postPath, $postCode, [System.Text.UTF8Encoding]::new($true))
+    try {
+        $pAct = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$postPath`""
+        $pTrg = New-ScheduledTaskTrigger -AtStartup
+        $pPrn = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $pSet = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        Register-ScheduledTask -TaskName 'Win11CeleronStudy-PosUpdate' -Action $pAct -Trigger $pTrg -Principal $pPrn -Settings $pSet -Force | Out-Null
+        $script:State.PostUpdateTaskScheduled = $true
+        Write-Host 'Reinicialização pendente do Windows Update detectada: limpeza DISM e reaplicação do SearchHost agendadas automaticamente para o próximo boot.' -ForegroundColor Cyan
+    } catch {
+        Write-Warn "Não foi possível agendar limpeza pós-update: $($_.Exception.Message)"
+    }
+} elseif ($Config.CleanWinSxS) {
     Write-Host 'Limpando componentes antigos (DISM). Em um Celeron pode levar de 10 a 30 minutos...' -ForegroundColor Gray
     & "$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /StartComponentCleanup /NoRestart
     Write-Host "DISM finalizado (código $LASTEXITCODE)." -ForegroundColor Gray
@@ -1370,7 +1507,8 @@ if ($st.ReservedStorageDisabled) {
     & "$env:SystemRoot\System32\dism.exe" /Online /Set-ReservedStorageState /State:Enabled | Out-Null
 }
 if ($st.DisabledSystemApps) {
-    Write-Host 'Restaurando componentes do sistema desativados (SearchHost / CrossDeviceResume)...' -ForegroundColor Cyan
+    Unregister-ScheduledTask -TaskName 'Win11CeleronStudy-PosUpdate' -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Host 'Restaurando componentes do sistema desativados (SearchHost)...' -ForegroundColor Cyan
     foreach ($origPath in @($st.DisabledSystemApps)) {
         $bakPath = "$origPath.disabled"
         if ((Test-Path -LiteralPath $bakPath) -and -not (Test-Path -LiteralPath $origPath)) {
@@ -1388,7 +1526,6 @@ if ((Test-Path -LiteralPath $appsFile) -and (Get-Content -LiteralPath $appsFile)
     Get-Content -LiteralPath $appsFile | ForEach-Object { Write-Host "  $_" }
 }
 if ($st.OneDriveUninstalled) { Write-Host "`nOneDrive: reinstale com 'winget install Microsoft.OneDrive' ou pelo site da Microsoft." -ForegroundColor Yellow }
-if ($st.EverythingInstalled) { Write-Host "`nEverything: caso queira remover, desinstale normalmente em Configurações > Aplicativos." -ForegroundColor Yellow }
 if ($st.PagefileReenabled)   { Write-Host "`nO arquivo de paginação reativado foi mantido de propósito (sem ele, 4 GB de RAM travam)." -ForegroundColor Yellow }
 Write-Host "`nConcluído. Reinicie o computador para aplicar tudo." -ForegroundColor Green
 Read-Host 'Pressione Enter para sair'

@@ -33,15 +33,27 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 # CONFIGURAÇÕES
 # ==============================================================================
 $Config = [ordered]@{
-    CreateRestorePoint     = $true        # Ponto de restauração antes de qualquer alteração
-    RemoveBloatwareApps    = $true        # Remove apps pré-instalados (etapas 2 e 7; $false mantém todos)
-    OneDriveMode           = 'Uninstall'  # 'Uninstall' (só se for seguro) | 'DisableAutostart' | 'Keep'
-    DisableWindowsSearch   = $true        # Para a indexação (WSearch): a busca funciona, só fica mais lenta
-    VbsMode                = 'Auto'       # 'Auto' = desliga VBS/HVCI se RAM <= 6 GB ou CPU sem MBEC | 'Disable' | 'Keep'
-    GroupSvchost           = $true        # Agrupa serviços em menos processos svchost (só com <= 6 GB de RAM)
-    ConfigureEdgeAdBlocker = $true        # Bloqueio nativo do Edge + uBlock Origin Lite
-    CleanStartupApps       = $true        # Desativa apps de inicialização não essenciais (reversível)
-    CleanWinSxS            = $true        # DISM StartComponentCleanup (sem /ResetBase)
+    CreateRestorePoint         = $true        # Ponto de restauração antes de qualquer alteração
+    RemoveBloatwareApps        = $true        # Remove apps pré-instalados (etapas 2 e 7; $false mantém todos)
+    OneDriveMode               = 'Uninstall'  # 'Uninstall' (só se for seguro) | 'DisableAutostart' | 'Keep'
+    DisableWindowsSearch       = $true        # Para a indexação (WSearch)
+    DisableCrossDevice         = $true        # Desativa Continuidade/Vincular ao Celular (políticas + serviço CDPSvc)
+    VbsMode                    = 'Auto'       # 'Auto' = desliga VBS/HVCI se RAM <= 6 GB ou CPU sem MBEC | 'Disable' | 'Keep'
+    GroupSvchost               = $true        # Agrupa serviços em menos processos svchost (só com <= 6 GB de RAM)
+    ConfigureEdgeAdBlocker     = $true        # Bloqueio nativo do Edge + uBlock Origin Lite
+    ConfigureEdgeDnsOverHttps  = $true        # DNS criptografado Cloudflare Security no Edge (rápido, sem logs, sem quebrar sites)
+    CleanStartupApps           = $true        # Desativa apps de inicialização não essenciais (reversível)
+    DisableReservedStorage     = $true        # Libera até ~7 GB de armazenamento reservado em discos <= 128 GB (sem CompactOS)
+    EnableStorageSense         = $true        # Limpa temporários e Lixeira a cada 30 dias (nunca apaga Downloads)
+    CleanWinSxS                = $true        # DISM StartComponentCleanup (sem /ResetBase)
+    # Substitui o SearchHost.exe (~380 MB com WebView2) pelo Everything (~5-15 MB, busca instantânea NTFS).
+    # O SearchHost.exe só é desativado depois que o Everything é baixado, conferido por SHA-256 e instalado.
+    Everything                 = [ordered]@{
+        Enabled           = $true
+        Version           = '1.4.1.1032'
+        Sha256            = 'c42efad041d4c0bb4d4ac97ae7cbe89f153ec1fe078772392e749c7f5d5282d3'
+        DisableSearchHost = $true
+    }
     # Win11Debloat (Raphire, licença MIT) como etapa complementar opcional, com versão e hash fixos.
     # Roda após as etapas nativas para não contaminar o backup original (registro.json) e para que o
     # script continue 100% funcional mesmo sem internet. Para não usar: Enabled = $false.
@@ -287,6 +299,32 @@ function Disable-TaskSafe ([string]$TaskPath, [string]$TaskName) {
         $script:TaskBackup.Add([pscustomobject]@{ TaskPath = $TaskPath; TaskName = $TaskName })
     } catch {
         Write-Warn "Tarefa $TaskPath$TaskName : $($_.Exception.Message)"
+    }
+}
+
+# Desativa um executável específico dentro de SystemApps (ex.: SearchHost.exe / CrossDeviceResume.exe)
+# renomeando para *.disabled de forma 100% reversível pelo Desfazer-Otimizacao.ps1.
+function Disable-SystemAppExecutable ([string]$PackagePrefix, [string]$ExeName) {
+    $pkgDir = Get-ChildItem -LiteralPath "$env:SystemRoot\SystemApps" -Directory -Filter "${PackagePrefix}*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $pkgDir) { return $false }
+    $full = Join-Path $pkgDir.FullName $ExeName
+    $bak  = "$full.disabled"
+    if (-not (Test-Path -LiteralPath $full)) { return (Test-Path -LiteralPath $bak) }
+    try {
+        takeown.exe /f "$full" /a | Out-Null
+        icacls.exe "$full" /grant '*S-1-5-32-544:F' | Out-Null
+        Get-Process -Name ($ExeName -replace '\.exe$', '') -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 400
+        Move-Item -LiteralPath $full -Destination $bak -Force -ErrorAction Stop
+        if (-not $script:State.DisabledSystemApps) { $script:State.DisabledSystemApps = @() }
+        if ($script:State.DisabledSystemApps -notcontains $full) {
+            $script:State.DisabledSystemApps = @($script:State.DisabledSystemApps) + $full
+        }
+        Write-Host "  SystemApp desativado (reversível): $ExeName" -ForegroundColor Gray
+        return $true
+    } catch {
+        Write-Warn "Não foi possível desativar ${ExeName}: $($_.Exception.Message)"
+        return $false
     }
 }
 
@@ -603,7 +641,7 @@ foreach ($sender in 'Windows.ActionCenter.SmartOptOut', 'Windows.SystemToast.Bac
     Set-RegValue "$CV\Notifications\Settings\$sender" 'Enabled' 0
 }
 
-# Busca local sem Bing/web/Cortana/Destaques; Copilot, Recall e IA do Bloco de Notas desligados
+# Busca local sem Bing/web/Cortana/Destaques; Copilot, Recall, Click to Do e IA do Bloco de Notas/Paint desligados
 Set-RegValue "$P\Windows\Windows Search" 'AllowCortana' 0
 Set-RegValue "$P\Windows\Windows Search" 'CortanaConsent' 0
 Set-RegValue "$P\Windows\Windows Search" 'DisableWebSearch' 1
@@ -615,13 +653,55 @@ Set-RegValue "$CV\SearchSettings" 'IsDynamicSearchBoxEnabled' 0
 Set-RegValue "$CV\SearchSettings" 'IsMSACloudSearchEnabled' 0
 Set-RegValue "$CV\SearchSettings" 'IsAADCloudSearchEnabled' 0
 Set-RegValue "$CV\SearchSettings" 'IsDeviceSearchHistoryEnabled' 0
+# Desativa a injeção do WebView2 dentro do SearchHost (economiza ~270 MB de RAM mesmo se o SearchHost ficar ativo)
+$fmSearch = 'HKLM:\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\1694661260'
+Set-RegValue $fmSearch 'EnabledState'        1
+Set-RegValue $fmSearch 'EnabledStateOptions' 0
+Set-RegValue $fmSearch 'Variant'             0
+Set-RegValue $fmSearch 'VariantPayload'      0
+Set-RegValue $fmSearch 'VariantPayloadKind'  0
+
 Set-RegValue "$P\Windows\WindowsCopilot" 'TurnOffWindowsCopilot' 1
 Set-RegValue "$UP\Windows\WindowsCopilot" 'TurnOffWindowsCopilot' 1
 Set-RegValue "$P\Windows\WindowsAI" 'DisableAIDataAnalysis' 1
 Set-RegValue "$P\Windows\WindowsAI" 'AllowRecallEnablement' 0
 Set-RegValue "$P\Windows\WindowsAI" 'TurnOffSavingSnapshots' 1
+Set-RegValue "$P\Windows\WindowsAI" 'DisableClickToDo' 1
 Set-RegValue "$UP\Windows\WindowsAI" 'DisableAIDataAnalysis' 1
+Set-RegValue "$UP\Windows\WindowsAI" 'DisableClickToDo' 1
 Set-RegValue 'HKLM:\SOFTWARE\Policies\WindowsNotepad' 'DisableAIFeatures' 1
+# Paint sem recursos pesados de IA generativa (mantém o Paint tradicional leve funcionando)
+$PaintPol = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
+Set-RegValue $PaintPol 'DisableCocreator'      1
+Set-RegValue $PaintPol 'DisableImageCreator'   1
+Set-RegValue $PaintPol 'DisableGenerativeFill' 1
+# Remove o recurso opcional Recall se vier habilitado (ex.: PCs Copilot+)
+try {
+    $recallFeat = Get-WindowsOptionalFeature -Online -FeatureName 'Recall' -ErrorAction SilentlyContinue
+    if ($recallFeat -and $recallFeat.State -eq 'Enabled') {
+        Disable-WindowsOptionalFeature -Online -FeatureName 'Recall' -NoRestart -ErrorAction Stop | Out-Null
+        Write-Host '  Recurso opcional Recall desativado.' -ForegroundColor Gray
+    }
+} catch { Write-Warn "Recall opcional: $($_.Exception.Message)" }
+
+# Continuidade entre dispositivos / Vincular ao Celular (políticas oficiais; não renomeia
+# CrossDeviceResume.exe para evitar pop-up de arquivo não encontrado no login do Win11 26xxx)
+if ($Config.DisableCrossDevice) {
+    Set-RegValue "$P\Windows\System" 'EnableCdp' 0
+    Set-RegValue "$CV\CrossDeviceResume\Configuration" 'IsResumeAllowed' 0
+    Set-RegValue "$CV\CrossDeviceResume\Configuration" 'IsOneDriveResumeAllowed' 0
+    Set-RegValue "$CV\CrossDeviceResume\Configuration\DynamicAppListing\onedrive" 'IsEnabled' 0
+}
+
+# Sensor de Armazenamento: limpa temporários e Lixeira a cada 30 dias (0 = nunca apaga Downloads)
+if ($Config.EnableStorageSense) {
+    $ss = "$P\Windows\StorageSense"
+    Set-RegValue $ss 'AllowStorageSenseGlobal'                     1
+    Set-RegValue $ss 'ConfigStorageSenseGlobalCadence'             30
+    Set-RegValue $ss 'AllowStorageSenseTemporaryFilesCleanup'      1
+    Set-RegValue $ss 'ConfigStorageSenseRecycleBinCleanupThreshold' 30
+    Set-RegValue $ss 'ConfigStorageSenseDownloadsCleanupThreshold' 0
+}
 
 # Windows Update: baixa só via HTTP sem P2P, evita recursos experimentais antecipados e apps acompanhantes
 Set-RegValue "$P\Windows\DeliveryOptimization" 'DODownloadMode' 0
@@ -658,11 +738,11 @@ Save-Backup
 Write-Step '4/8 - Microsoft Edge leve para 4 GB + bloqueio de anúncios'
 $Edge = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
-# Leveza: sem Startup Boost/segundo plano, abas adormecem após 5 min e Modo de Eficiência sempre ativo
+# Leveza: sem Startup Boost/segundo plano, abas adormecem após 3 min e Modo de Eficiência sempre ativo
 Set-RegValue $Edge 'StartupBoostEnabled'   0
 Set-RegValue $Edge 'BackgroundModeEnabled' 0
 Set-RegValue $Edge 'SleepingTabsEnabled'   1
-Set-RegValue $Edge 'SleepingTabsTimeout'   300
+Set-RegValue $Edge 'SleepingTabsTimeout'   180
 Set-RegValue $Edge 'EfficiencyMode'        2       # 2 = sempre ativo (economiza RAM e CPU em Celeron)
 Set-RegValue $Edge 'EfficiencyModeOnPower' 1
 # Sem barra lateral/Copilot/IA, compras, recomendações, feed MSN, Rewards, Coleções, carteira e boas-vindas
@@ -671,6 +751,7 @@ Set-RegValue $Edge 'StandaloneHubsSidebarEnabled'    0
 Set-RegValue $Edge 'EdgeShoppingAssistantEnabled'    0
 Set-RegValue $Edge 'ShowRecommendationsEnabled'      0
 Set-RegValue $Edge 'NewTabPageContentEnabled'        0
+Set-RegValue $Edge 'NewTabPageHideDefaultTopSites'   1
 Set-RegValue $Edge 'NewTabPageBingChatEnabled'       0
 Set-RegValue $Edge 'ShowMicrosoftRewards'            0
 Set-RegValue $Edge 'EdgeCollectionsEnabled'          0
@@ -680,6 +761,12 @@ Set-RegValue $Edge 'SpotlightExperiencesAndRecommendationsEnabled' 0
 Set-RegValue $Edge 'HideFirstRunExperience'          1
 Set-RegValue $Edge 'PersonalizationReportingEnabled' 0
 Set-RegValue $Edge 'DiagnosticData'                  0
+Set-RegValue $Edge 'MetricsReportingEnabled'         0
+Set-RegValue $Edge 'UserFeedbackAllowed'             0
+Set-RegValue $Edge 'Edge3PSerpTelemetryEnabled'      0
+Set-RegValue $Edge 'PaymentMethodQueryEnabled'       0
+Set-RegValue $Edge 'ConfigureDoNotTrack'             1
+Set-RegValue $Edge 'DefaultNotificationsSetting'     2       # Bloqueia pedidos de notificação de sites
 Set-RegValue $Edge 'VisualSearchEnabled'             0
 Set-RegValue $Edge 'TabServicesEnabled'              0
 Set-RegValue $Edge 'EdgeFollowEnabled'               0
@@ -695,6 +782,13 @@ Set-RegValue $Edge 'Microsoft365CopilotChatIconEnabled' 0
 Set-RegValue $Edge 'EdgeHistoryAISearchEnabled'      0
 Set-RegValue $Edge 'ComposeInlineEnabled'            0
 Set-RegValue $Edge 'GenAILocalFoundationalModelSettings' 1
+
+# DNS criptografado (DoH) no Edge: Cloudflare Security (baixa latência no Brasil, sem logs, bloqueia
+# malware/phishing sem quebrar sites de estudo; modo 'automatic' faz fallback em Wi-Fi com portal cativo).
+if ($Config.ConfigureEdgeDnsOverHttps) {
+    Set-RegValue $Edge 'DnsOverHttpsMode'      'automatic' -Type String
+    Set-RegValue $Edge 'DnsOverHttpsTemplates' 'https://security.cloudflare-dns.com/dns-query' -Type String
+}
 
 if ($Config.ConfigureEdgeAdBlocker) {
     # Bloqueio nativo: anúncios intrusivos e pop-ups; prevenção de rastreamento Equilibrada (2),
@@ -735,6 +829,9 @@ $Services = @(
     'dmwappushservice'                           # Roteamento de mensagens WAP (telemetria)
     'diagnosticshub.standardcollector.service'   # Coletor do Hub de Diagnóstico
     'diagsvc'                                    # Execução de diagnóstico
+    'DPS'                                        # Política de diagnóstico (redundante com diagsvc desligado)
+    'InventorySvc'                               # Avaliação de inventário e compatibilidade (Win11 24H2+)
+    'whesvc'                                     # Integridade e experiências otimizadas (telemetria/testes)
     'TroubleshootingSvc'                         # Solução de problemas automática
     'WerSvc'                                     # Relatório de Erros do Windows
     'PcaSvc'                                     # Assistente de Compatibilidade de Programas
@@ -749,6 +846,7 @@ $Services = @(
     'XblAuthManager', 'XblGameSave', 'XboxNetApiSvc', 'XboxGipSvc'
 )
 if ($Config.DisableWindowsSearch) { $Services += 'WSearch' }   # Obs.: o Outlook clássico perde a busca indexada
+if ($Config.DisableCrossDevice)   { $Services += 'CDPSvc' }    # Plataforma de Dispositivos Conectados / Vincular ao Celular
 foreach ($svc in $Services) { Set-ServiceStartup -Name $svc -Mode Disabled }
 
 # Serviço de IA do Windows 11 24H2+: impede inicialização automática no boot (mantém em Manual)
@@ -767,17 +865,31 @@ Start-Service -Name 'SysMain' -ErrorAction SilentlyContinue
     '\Microsoft\Windows\Application Experience\MareBackup'
     '\Microsoft\Windows\Application Experience\StartupAppTask'
     '\Microsoft\Windows\Autochk\Proxy'
+    '\Microsoft\Windows\CloudExperienceHost\CreateObjectTask'
     '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator'
     '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip'
+    '\Microsoft\Windows\Device Information\Device'
+    '\Microsoft\Windows\Device Information\Device User'
+    '\Microsoft\Windows\Diagnosis\RecommendedTroubleshootingScanner'
+    '\Microsoft\Windows\Diagnosis\Scheduled'
+    '\Microsoft\Windows\Diagnosis\UnexpectedCodepath'
     '\Microsoft\Windows\DiskDiagnostic\Microsoft-Windows-DiskDiagnosticDataCollector'
     '\Microsoft\Windows\Feedback\Siuf\DmClient'
     '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload'
+    '\Microsoft\Windows\Flighting\FeatureConfig\BootstrapUsageDataReporting'
+    '\Microsoft\Windows\Flighting\FeatureConfig\GovernedFeatureUsageProcessing'
+    '\Microsoft\Windows\Flighting\FeatureConfig\UsageDataFlushing'
+    '\Microsoft\Windows\Flighting\FeatureConfig\UsageDataReporting'
+    '\Microsoft\Windows\Flighting\OneSettings\RefreshCache'
     '\Microsoft\Windows\Maintenance\WinSAT'
     '\Microsoft\Windows\Maps\MapsToastTask'
     '\Microsoft\Windows\Maps\MapsUpdateTask'
     '\Microsoft\Windows\NetTrace\GatherNetworkInfo'
     '\Microsoft\Windows\PI\Sqm-Tasks'
     '\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem'
+    '\Microsoft\Windows\RetailDemo\CleanupOfflineContent'
+    '\Microsoft\Windows\Speech\SpeechModelDownloadTask'
+    '\Microsoft\Windows\Sustainability\SustainabilityTelemetry'
     '\Microsoft\Windows\Windows Error Reporting\QueueReporting'
     '\Microsoft\XblGameSave\XblGameSaveTask'
 ) | ForEach-Object {
@@ -981,6 +1093,67 @@ try {
     $script:State.Defender = [ordered]@{ ScanAvgCPULoadFactor = $mp.ScanAvgCPULoadFactor; EnableLowCpuPriority = $mp.EnableLowCpuPriority }
     Set-MpPreference -ScanAvgCPULoadFactor 30 -EnableLowCpuPriority $true -ErrorAction Stop
 } catch { Write-Warn "Defender (carga das verificações): $($_.Exception.Message)" }
+
+# Armazenamento Reservado: em discos pequenos (<= 128 GB) libera até ~7 GB sem usar CompactOS nem impedir updates
+$script:State.ReservedStorageDisabled = $false
+if ($Config.DisableReservedStorage) {
+    $sysDisk = Get-CimInstance -ClassName Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'" -ErrorAction SilentlyContinue
+    if ($sysDisk -and $sysDisk.Size -le 128GB) {
+        $rsOut = (& "$env:SystemRoot\System32\dism.exe" /Online /Get-ReservedStorageState 2>&1) -join ' '
+        if ($rsOut -match 'habilitado|enabled') {
+            & "$env:SystemRoot\System32\dism.exe" /Online /Set-ReservedStorageState /State:Disabled | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $script:State.ReservedStorageDisabled = $true
+                Write-Host 'Armazenamento reservado desativado (espaço extra liberado no disco do sistema).' -ForegroundColor Green
+            } else {
+                Write-Warn "Não foi possível desativar o armazenamento reservado (DISM código $LASTEXITCODE)."
+            }
+        }
+    }
+}
+
+# Busca leve: instala o Everything (voidtools, ~5-15 MB RAM, busca instantânea NTFS) com hash SHA-256
+# conferido e, só depois de confirmar a instalação, desativa o SearchHost.exe (~380 MB RAM com WebView2).
+$EV = $Config.Everything
+$script:State.EverythingInstalled = $false
+if ($EV.Enabled) {
+    $evExe = Join-Path $env:ProgramFiles 'Everything\Everything.exe'
+    $evReady = Test-Path -LiteralPath $evExe
+    if (-not $evReady) {
+        $evDir   = Join-Path $BackupDir 'everything'
+        $evSetup = Join-Path $evDir "Everything-$($EV.Version).x64-Setup.exe"
+        try {
+            New-Item -Path $evDir -ItemType Directory -Force | Out-Null
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $evUrl = "https://www.voidtools.com/Everything-$($EV.Version).x64-Setup.exe"
+            Write-Host "Baixando e instalando Everything $($EV.Version) (busca instantânea leve)..." -ForegroundColor Gray
+            Invoke-WebRequest -Uri $evUrl -OutFile $evSetup -UseBasicParsing -TimeoutSec 120 -ErrorAction Stop
+            if (-not (Test-Path -LiteralPath $evSetup)) { throw 'o instalador baixado sumiu (antivírus?).' }
+            $evHash = (Get-FileHash -LiteralPath $evSetup -Algorithm SHA256).Hash
+            if ($evHash -ne $EV.Sha256) { throw "SHA-256 diferente do esperado ($evHash); nada foi executado." }
+            $evArgs = '/S -install-options "-app-data -install-service -install-run-on-system-startup -install-start-menu-shortcuts -install-desktop-shortcut -install-folder-context-menu"'
+            $evProc = Start-Process -FilePath $evSetup -ArgumentList $evArgs -PassThru -ErrorAction Stop
+            $null = $evProc.Handle
+            if (-not $evProc.WaitForExit(120000)) { throw 'tempo limite excedido na instalação do Everything.' }
+            if ($evProc.ExitCode -ne 0) { throw "instalador terminou com código $($evProc.ExitCode)." }
+            $evReady = Test-Path -LiteralPath $evExe
+            if ($evReady) {
+                $script:State.EverythingInstalled = $true
+                Write-Host 'Everything instalado com sucesso (serviço NTFS + atalhos na Área de Trabalho e Menu Iniciar).' -ForegroundColor Green
+            }
+        } catch {
+            Write-Warn "Everything não instalado ($($_.Exception.Message)). O SearchHost foi mantido para você não ficar sem busca."
+        }
+    } else {
+        Write-Host 'Everything já estava instalado.' -ForegroundColor Gray
+    }
+
+    if ($evReady -and $EV.DisableSearchHost) {
+        # Oculta a barra de pesquisa da barra de tarefas e desativa SearchHost.exe (100% reversível no Desfazer)
+        Set-RegValue "$CV\Search" 'SearchboxTaskbarMode' 0
+        [void](Disable-SystemAppExecutable -PackagePrefix 'MicrosoftWindows.Client.CBS_' -ExeName 'SearchHost.exe')
+    }
+}
 Save-Backup
 
 # ==============================================================================
@@ -1193,6 +1366,21 @@ if ($st.MMAgent) {
 if ($st.Defender) {
     Set-MpPreference -ScanAvgCPULoadFactor ([byte]$st.Defender.ScanAvgCPULoadFactor) -EnableLowCpuPriority ([bool]$st.Defender.EnableLowCpuPriority) -ErrorAction SilentlyContinue
 }
+if ($st.ReservedStorageDisabled) {
+    & "$env:SystemRoot\System32\dism.exe" /Online /Set-ReservedStorageState /State:Enabled | Out-Null
+}
+if ($st.DisabledSystemApps) {
+    Write-Host 'Restaurando componentes do sistema desativados (SearchHost / CrossDeviceResume)...' -ForegroundColor Cyan
+    foreach ($origPath in @($st.DisabledSystemApps)) {
+        $bakPath = "$origPath.disabled"
+        if ((Test-Path -LiteralPath $bakPath) -and -not (Test-Path -LiteralPath $origPath)) {
+            try {
+                Move-Item -LiteralPath $bakPath -Destination $origPath -Force -ErrorAction Stop
+                Write-Host "  Restaurado: $origPath" -ForegroundColor Gray
+            } catch { Write-Warning "Não foi possível restaurar ${origPath}: $($_.Exception.Message)" }
+        }
+    }
+}
 
 $appsFile = Join-Path $dir 'apps-removidos.txt'
 if ((Test-Path -LiteralPath $appsFile) -and (Get-Content -LiteralPath $appsFile)) {
@@ -1200,6 +1388,7 @@ if ((Test-Path -LiteralPath $appsFile) -and (Get-Content -LiteralPath $appsFile)
     Get-Content -LiteralPath $appsFile | ForEach-Object { Write-Host "  $_" }
 }
 if ($st.OneDriveUninstalled) { Write-Host "`nOneDrive: reinstale com 'winget install Microsoft.OneDrive' ou pelo site da Microsoft." -ForegroundColor Yellow }
+if ($st.EverythingInstalled) { Write-Host "`nEverything: caso queira remover, desinstale normalmente em Configurações > Aplicativos." -ForegroundColor Yellow }
 if ($st.PagefileReenabled)   { Write-Host "`nO arquivo de paginação reativado foi mantido de propósito (sem ele, 4 GB de RAM travam)." -ForegroundColor Yellow }
 Write-Host "`nConcluído. Reinicie o computador para aplicar tudo." -ForegroundColor Green
 Read-Host 'Pressione Enter para sair'

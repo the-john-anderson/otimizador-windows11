@@ -1572,6 +1572,9 @@ Save-Backup
 Write-Host ''
 Write-Host "Concluído com $($script:Warnings) aviso(s). Log e backup: $BackupDir" -ForegroundColor Green
 Write-Host "Para desfazer: execute $BackupDir\Desfazer-Otimizacao.ps1. O que o Win11Debloat mudou só volta pelo ponto de restauração." -ForegroundColor Green
+if ($script:State.PostUpdateTaskScheduled) {
+    Write-Host "Depois do reinício, deixe o PC ligado por 15 a 30 minutos: a limpeza final (DISM) roda sozinha em segundo plano e só então o trabalho termina. Acompanhe em $BackupDir\pos-update.log" -ForegroundColor Cyan
+}
 try { [void][W11Study.Native]::SetThreadExecutionState([uint32]2147483648) } catch { }   # libera a suspensão
 Stop-Transcript | Out-Null
 

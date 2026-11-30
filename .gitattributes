@@ -1,4 +1,12 @@
+# Texto: o git decide o fim de linha (LF no repositório)
 * text=auto
-*.ps1 text eol=crlf
+*.md text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
+
+# Scripts PowerShell: sem nenhuma conversão. O GitHub serve os bytes exatos (UTF-8 com BOM + CRLF) e o
+# install.ps1 confere o SHA-256 deles. Mudar isto sem rodar tools/Update-Pin.ps1 quebra a verificação.
+*.ps1 -text
+
+# Exceção: o install.ps1 roda por "irm | iex", precisa ser UTF-8 SEM BOM (com BOM, falha no PowerShell 5.1)
+install.ps1 text eol=lf

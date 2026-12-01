@@ -4,7 +4,7 @@
 .DESCRIPTION
     Pensado para rodar direto da internet:
 
-        irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install.ps1 | iex
+        irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/main/install.ps1 | iex
 
     O que ele faz, nesta ordem:
       1. Confere o ambiente (Windows 11, PowerShell sem modo restrito, espaço em disco, bateria).
@@ -16,7 +16,7 @@
 
     Para passar opções, use o formato abaixo (com "irm | iex" não dá para passar parâmetros):
 
-        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install.ps1))) -Yes -NoReboot
+        & ([scriptblock]::Create((irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/main/install.ps1))) -Yes -NoReboot
 
     Este arquivo é UTF-8 SEM BOM de propósito: com BOM, "irm | iex" falha no Windows PowerShell 5.1.
     Os valores $GitHubRepo, $PinnedRef e $ScriptSha256 são atualizados por tools/Update-Pin.ps1 a cada versão.
@@ -49,7 +49,7 @@ param(
     $ProgressPreference    = 'SilentlyContinue'
 
     # --- Versão fixada (não edite à mão: use tools/Update-Pin.ps1) ---------------------------------------------
-    $GitHubRepo   = 'SEU_USUARIO/SEU_REPO'
+    $GitHubRepo   = 'the-john-anderson/otimizador-windows11'
     $PinnedRef    = 'v1.0.0'
     $ScriptSha256 = '790D9D2E3684C6197632FA6A88D815CD37A2314AF33E103DC88227D1CC61DCA8'
     $ScriptName   = 'Invoke-Win11CeleronStudy.ps1'

@@ -16,7 +16,7 @@ Deixa o **Windows 11 leve e funcional para estudar** em computadores fracos (por
 Abra o **Terminal** ou o **Windows PowerShell** (não precisa ser como administrador) e cole:
 
 ```powershell
-irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/main/install.ps1 | iex
 ```
 
 O instalador mostra um resumo do que será feito e pede confirmação. Depois pede permissão de administrador (UAC), baixa o script, **confere o SHA-256** e executa. Ao final, o PC reinicia sozinho em 30 segundos.
@@ -26,7 +26,7 @@ O instalador mostra um resumo do que será feito e pede confirmação. Depois pe
 Com `irm | iex` não dá para passar parâmetros. Para usar opções, escreva assim:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install.ps1))) -Yes -NoReboot
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/main/install.ps1))) -Yes -NoReboot
 ```
 
 | Opção | O que faz |
@@ -41,7 +41,7 @@ Com `irm | iex` não dá para passar parâmetros. Para usar opções, escreva as
 O endereço com `main` entrega sempre a **última versão publicada**. Para travar em uma versão específica e revisada, use a tag no endereço:
 
 ```powershell
-irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/v1.0.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/v1.0.0/install.ps1 | iex
 ```
 
 ### Mais seguro: baixar, ler e só então executar
@@ -49,7 +49,7 @@ irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/v1.0.0/install.ps1 | 
 `irm | iex` executa código da internet como administrador. Se preferir revisar antes:
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/SEU_USUARIO/SEU_REPO/main/install.ps1))) -DownloadOnly
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/the-john-anderson/otimizador-windows11/main/install.ps1))) -DownloadOnly
 # leia o Invoke-Win11CeleronStudy.ps1 baixado na pasta atual e, se concordar:
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Invoke-Win11CeleronStudy.ps1
 ```
